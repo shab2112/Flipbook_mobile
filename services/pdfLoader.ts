@@ -26,7 +26,7 @@ export async function loadPDFPages(file: File): Promise<{ pages: string[], textP
     if (context) {
       canvas.height = viewport.height;
       canvas.width = viewport.width;
-      await page.render({ canvasContext: context, viewport }).promise;
+      await page.render({ canvas, canvasContext: context, viewport }).promise;
       pages.push(canvas.toDataURL('image/jpeg', 0.8));
     }
 
