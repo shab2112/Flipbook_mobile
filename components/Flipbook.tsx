@@ -3,6 +3,7 @@ import React, { useCallback, useRef, useState, useEffect } from 'react';
 import HTMLFlipBook from 'react-pageflip';
 import { ChevronLeft, ChevronRight, Maximize2, Minimize2, BookOpen, FileText, Download, Info, Loader2, Share2 } from 'lucide-react';
 import { BookletMetadata } from '../types';
+import { createCspNonce, escapeHtml, safeDataImageUrl, safeDownloadName } from '../services/exportSecurity';
 
 interface FlipbookProps {
   pages: string[];
@@ -95,9 +96,16 @@ export const Flipbook: React.FC<FlipbookProps> = ({ pages, pdfUrl, fileName, met
     
     await new Promise(resolve => setTimeout(resolve, 1500));
 
-    const title = meta?.title || 'My Digital Booklet';
-    const author = meta?.author || 'Unknown Author';
-    const summary = meta?.summary || '';
+    const title = escapeHtml(meta?.title || 'My Digital Booklet');
+    const author = escapeHtml(meta?.author || 'Unknown Author');
+    const safePages = pages
+      .map(safeDataImageUrl)
+      .filter((page): page is string => page !== null);
+    if (safePages.length === 0) {
+      setIsExporting(false);
+      return;
+    }
+    const nonce = createCspNonce();
     
     // Standalone HTML optimized for Portrait Mobile view (1 page at a time, no flip backside)
     const htmlContent = `
@@ -106,6 +114,8 @@ export const Flipbook: React.FC<FlipbookProps> = ({ pages, pdfUrl, fileName, met
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; img-src data:; object-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'">
+    <meta name="referrer" content="no-referrer">
     <title>${title}</title>
     <style>
         :root { --primary: #6366f1; --bg: #0b0f19; --surface: #1e293b; --text: #f8fafc; }
@@ -153,11 +163,11 @@ export const Flipbook: React.FC<FlipbookProps> = ({ pages, pdfUrl, fileName, met
     </header>
     
     <div class="main-viewer">
-        <div class="side-tap left" onclick="prev()"></div>
-        <div class="side-tap right" onclick="next()"></div>
+        <div class="side-tap left" data-action="previous"></div>
+        <div class="side-tap right" data-action="next"></div>
         
         <div class="page-stage">
-            ${pages.map((url, i) => `
+            ${safePages.map((url, i) => `
                 <div class="page-item" id="p-${i}">
                     <img src="${url}" alt="Page ${i + 1}">
                 </div>
@@ -166,24 +176,24 @@ export const Flipbook: React.FC<FlipbookProps> = ({ pages, pdfUrl, fileName, met
     </div>
 
     <div class="controls-overlay">
-        <div class="page-counter" id="status">Page 1 of ${pages.length}</div>
+        <div class="page-counter" id="status">Page 1 of ${safePages.length}</div>
         <div class="progress-indicator">
             <div class="progress-fill" id="prog"></div>
         </div>
         <div class="nav-bar">
-            <button class="btn-nav" id="btn-p" onclick="prev()">
+            <button class="btn-nav" id="btn-p" data-action="previous">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
             </button>
-            <button class="next-btn-main" id="btn-next-main" onclick="next()">Next Page</button>
-            <button class="btn-nav" id="btn-n" onclick="next()">
+            <button class="next-btn-main" id="btn-next-main" data-action="next">Next Page</button>
+            <button class="btn-nav" id="btn-n" data-action="next">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
             </button>
         </div>
     </div>
 
-    <script>
+    <script nonce="${nonce}">
         let idx = 0;
-        const total = ${pages.length};
+        const total = ${safePages.length};
 
         function updateUI() {
             document.querySelectorAll('.page-item').forEach((p, i) => {
@@ -209,6 +219,12 @@ export const Flipbook: React.FC<FlipbookProps> = ({ pages, pdfUrl, fileName, met
         function next() { if(idx < total - 1) { idx++; updateUI(); } }
         function prev() { if(idx > 0) { idx--; updateUI(); } }
 
+        document.querySelectorAll('[data-action="next"]').forEach((element) => {
+            element.addEventListener('click', next);
+        });
+        document.querySelectorAll('[data-action="previous"]').forEach((element) => {
+            element.addEventListener('click', prev);
+        });
         document.addEventListener('keydown', (e) => {
             if (e.key === 'ArrowRight' || e.key === ' ') next();
             if (e.key === 'ArrowLeft') prev();
@@ -233,7 +249,7 @@ export const Flipbook: React.FC<FlipbookProps> = ({ pages, pdfUrl, fileName, met
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${fileName?.replace('.pdf', '')}_booklet_mobile.html`;
+    link.download = `${safeDownloadName(fileName?.replace(/\.pdf$/i, '') || '', 'booklet')}_booklet_mobile.html`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -258,7 +274,7 @@ Generated by Flipify PDF Booklet
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${fileName?.replace('.pdf', '')}_summary.txt`;
+    link.download = `${safeDownloadName(fileName?.replace(/\.pdf$/i, '') || '', 'booklet')}_summary.txt`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

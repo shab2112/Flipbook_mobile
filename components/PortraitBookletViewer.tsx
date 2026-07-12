@@ -206,27 +206,6 @@ export const PortraitBookletViewer: React.FC<PortraitBookletViewerProps> = ({ me
         </div>
       </div>
 
-      <style dangerouslySetInnerHTML={{ __html: `
-        .hide-scrollbar::-webkit-scrollbar { display: none; }
-        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
-        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
-        
-        @keyframes shimmer {
-          0% { background-position: -200% 0; }
-          100% { background-position: 200% 0; }
-        }
-        .animate-shimmer {
-          animation: shimmer 4s infinite linear;
-        }
-
-        /* Styles for the invisible input range to make it easier to grab on mobile */
-        input[type=range]::-webkit-slider-thumb {
-          width: 30px;
-          height: 30px;
-          cursor: pointer;
-        }
-      `}} />
     </div>
   );
 };
