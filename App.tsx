@@ -16,7 +16,8 @@ const App: React.FC = () => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
-      reader.onerror = reject;
+      reader.onerror = () =>
+        reject(reader.error ?? new Error(`Failed to read file "${file.name}".`));
       reader.readAsDataURL(file);
     });
   };
@@ -48,10 +49,15 @@ const App: React.FC = () => {
       }
       
       setState(AppState.VIEWING);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setError(err.message || 'Error processing document.');
+      const message =
+        err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+      setError(message || 'Error processing document.');
       setState(AppState.ERROR);
+    } finally {
+      // Allow re-uploading the same file after an error or completion.
+      event.target.value = '';
     }
   };
 
