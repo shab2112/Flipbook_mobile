@@ -2,15 +2,21 @@
 import React, { useState } from 'react';
 import { Upload, RefreshCcw, AlertCircle, Sparkles, BookOpen, Download, Video, File } from 'lucide-react';
 import { PortraitBookletViewer } from './components/PortraitBookletViewer';
+import { escapeHtml, safeColor, safeDataImageUrl, safeDownloadName } from './services/exportSecurity';
 import { loadPDFPages } from './services/pdfLoader';
 import { analyzeAndTransformPDF, analyzeAndTransformVideo } from './services/geminiService';
 import { AppState, BookletMetadata } from './types';
+
+const MAX_PDF_BYTES = 20 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+const VIDEO_MIME_TYPES = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
 
 const App: React.FC = () => {
   const [state, setState] = useState<AppState>(AppState.IDLE);
   const [meta, setMeta] = useState<BookletMetadata | null>(null);
   const [originalPages, setOriginalPages] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [accessToken, setAccessToken] = useState('');
 
   const readFileAsBase64 = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -28,30 +34,40 @@ const App: React.FC = () => {
     try {
       setState(AppState.LOADING_FILE);
       setError(null);
-      
+
+      if (!accessToken) {
+        throw new Error('Enter the application access token before uploading a file.');
+      }
+
       if (file.type === 'application/pdf') {
+        if (file.size > MAX_PDF_BYTES) {
+          throw new Error('PDF files must be 20 MB or smaller.');
+        }
         const { pages, textPerPage } = await loadPDFPages(file);
         setOriginalPages(pages);
         setState(AppState.TRANSFORMING);
-        const transformedData = await analyzeAndTransformPDF(pages, textPerPage);
+        const transformedData = await analyzeAndTransformPDF(pages, textPerPage, accessToken);
         setMeta(transformedData);
-      } else if (file.type.startsWith('video/')) {
+      } else if (VIDEO_MIME_TYPES.has(file.type)) {
+        if (file.size > MAX_VIDEO_BYTES) {
+          throw new Error('Video files must be 25 MB or smaller.');
+        }
         const videoBase64 = await readFileAsBase64(file);
-        // For video, we don't have "originalPages" as previews in the same way, 
-        // we'll pass an empty array or a single frame if needed.
-        setOriginalPages([]); 
+        setOriginalPages([]);
         setState(AppState.TRANSFORMING);
-        const transformedData = await analyzeAndTransformVideo(videoBase64, file.type);
+        const transformedData = await analyzeAndTransformVideo(videoBase64, file.type, accessToken);
         setMeta(transformedData);
       } else {
-        throw new Error('Unsupported file type. Please upload a PDF or Video.');
+        throw new Error('Unsupported file type. Upload a PDF, MP4, WebM, or QuickTime video.');
       }
-      
+
       setState(AppState.VIEWING);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setError(err.message || 'Error processing document.');
+      setError(err instanceof Error ? err.message : 'Error processing document.');
       setState(AppState.ERROR);
+    } finally {
+      event.target.value = '';
     }
   };
 
@@ -65,9 +81,9 @@ const App: React.FC = () => {
   const handleDownloadHtml = () => {
     if (!meta) return;
 
-    const title = meta.title || 'Digital Booklet';
-    const author = meta.author || 'AI Reconstructed';
-    const logoUrl = "https://lh3.googleusercontent.com/d/1Oq_A7vEisJ_vM5X-MvX-MvX-MvX-MvX";
+    const title = escapeHtml(meta.title || 'Digital Booklet');
+    const author = escapeHtml(meta.author || 'AI Reconstructed');
+    const slideCount = meta.recreatedSlides.length;
     
     const htmlContent = `
 <!DOCTYPE html>
@@ -75,13 +91,14 @@ const App: React.FC = () => {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; img-src data:; object-src 'none'; script-src 'none'; style-src 'unsafe-inline'">
+    <meta name="referrer" content="no-referrer">
     <title>${title}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
     <style>
         :root { --bg: #0b0f19; }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; margin: 0; padding: 0; }
-        body { font-family: 'Inter', sans-serif; background: var(--bg); color: white; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
-        .font-serif { font-family: 'Playfair Display', serif; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); color: white; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+        .font-serif { font-family: Georgia, serif; }
         header { padding: 16px 24px; background: rgba(0,0,0,0.5); backdrop-filter: blur(20px); border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; justify-content: space-between; align-items: center; }
         .header-title { font-size: 1rem; font-weight: 700; color: #818cf8; }
         .viewer { flex: 1; overflow-x: auto; display: flex; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; scroll-behavior: smooth; }
@@ -100,10 +117,8 @@ const App: React.FC = () => {
         .dot { width: 8px; height: 8px; border-radius: 50%; shrink: 0; margin-top: 8px; }
         .insight-box { margin-top: auto; padding: 20px; border-radius: 20px; background: rgba(0,0,0,0.1); border: 1px solid rgba(255,255,255,0.05); backdrop-filter: blur(10px); }
         .insight-label { font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: 2px; opacity: 0.6; margin-bottom: 8px; display: block; }
-        .insight-text { font-size: 14px; font-style: italic; font-family: 'Playfair Display', serif; }
+        .insight-text { font-size: 14px; font-style: italic; font-family: Georgia, serif; }
         .footer-nav { padding: 24px; background: rgba(0,0,0,0.4); backdrop-filter: blur(30px); border-top: 1px solid rgba(255,255,255,0.05); }
-        .progress-container { height: 6px; background: rgba(255,255,255,0.05); border-radius: 3px; overflow: hidden; margin-top: 16px; }
-        .progress-bar { height: 100%; background: linear-gradient(90deg, #6366f1, #a855f7); width: 0%; transition: width 0.3s ease; }
         .nav-info { text-align: center; font-size: 12px; font-weight: 700; color: #6366f1; }
     </style>
 </head>
@@ -115,26 +130,26 @@ const App: React.FC = () => {
     <div class="viewer" id="viewer">
         ${meta.recreatedSlides.map((slide, i) => `
             <div class="slide">
-                <div class="card" style="background-color: ${slide.visualStyle.backgroundColor}; color: ${slide.visualStyle.textColor};">
-                    ${originalPages[i] ? `<img class="card-bg" src="${originalPages[i]}" alt="">` : ''}
+                <div class="card" style="background-color: ${safeColor(slide.visualStyle.backgroundColor, '#0b0f19')}; color: ${safeColor(slide.visualStyle.textColor, '#ffffff')};">
+                    ${safeDataImageUrl(originalPages[i]) ? `<img class="card-bg" src="${safeDataImageUrl(originalPages[i])}" alt="">` : ''}
                     <div class="brand-overlay">
-                       <img src="${logoUrl}" alt="L&C Logo" onerror="this.innerHTML='L&C'">
+                       <strong>L&amp;C</strong>
                     </div>
                     <div class="card-content">
-                        <div class="slide-num" style="color: ${slide.visualStyle.accentColor}; border-color: ${slide.visualStyle.accentColor}44;">Slide ${i + 1}</div>
-                        <h2 class="title font-serif">${slide.title}</h2>
-                        <div class="accent-line" style="background-color: ${slide.visualStyle.accentColor};"></div>
+                        <div class="slide-num" style="color: ${safeColor(slide.visualStyle.accentColor, '#6366f1')}; border-color: ${safeColor(slide.visualStyle.accentColor, '#6366f1')};">Slide ${i + 1}</div>
+                        <h2 class="title font-serif">${escapeHtml(slide.title)}</h2>
+                        <div class="accent-line" style="background-color: ${safeColor(slide.visualStyle.accentColor, '#6366f1')};"></div>
                         <ul>
                             ${slide.content.map(point => `
                                 <li>
-                                    <span class="dot" style="background-color: ${slide.visualStyle.accentColor};"></span>
-                                    <p>${point}</p>
+                                    <span class="dot" style="background-color: ${safeColor(slide.visualStyle.accentColor, '#6366f1')};"></span>
+                                    <p>${escapeHtml(point)}</p>
                                 </li>
                             `).join('')}
                         </ul>
                         <div class="insight-box">
-                            <span class="insight-label" style="color: ${slide.visualStyle.accentColor};">Key Insight</span>
-                            <p class="insight-text">"${slide.keyInsight}"</p>
+                            <span class="insight-label" style="color: ${safeColor(slide.visualStyle.accentColor, '#6366f1')};">Key Insight</span>
+                            <p class="insight-text">"${escapeHtml(slide.keyInsight)}"</p>
                         </div>
                     </div>
                 </div>
@@ -142,24 +157,8 @@ const App: React.FC = () => {
         `).join('')}
     </div>
     <div class="footer-nav">
-        <div class="nav-info" id="nav-info">1 / ${meta.recreatedSlides.length}</div>
-        <div class="progress-container">
-            <div class="progress-bar" id="progress-bar"></div>
-        </div>
+        <div class="nav-info">Swipe to navigate &bull; ${slideCount} slides</div>
     </div>
-    <script>
-        const viewer = document.getElementById('viewer');
-        const bar = document.getElementById('progress-bar');
-        const info = document.getElementById('nav-info');
-        const total = ${meta.recreatedSlides.length};
-        viewer.addEventListener('scroll', () => {
-            const index = Math.round(viewer.scrollLeft / viewer.clientWidth);
-            const progress = ((index + 1) / total) * 100;
-            bar.style.width = progress + '%';
-            info.innerText = (index + 1) + ' / ' + total;
-        });
-        bar.style.width = (1/total*100) + '%';
-    </script>
 </body>
 </html>
     `;
@@ -168,7 +167,7 @@ const App: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `${title.replace(/\s+/g, '_')}_Portrait_Booklet.html`;
+    link.download = `${safeDownloadName(meta.title, 'Digital_Booklet')}_Portrait_Booklet.html`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -216,10 +215,32 @@ const App: React.FC = () => {
               </p>
             </div>
 
-            <label className="relative block group cursor-pointer w-full max-w-sm">
+            <div className="w-full max-w-sm text-left space-y-2">
+              <label htmlFor="access-token" className="text-xs font-bold uppercase tracking-widest text-slate-400">
+                Application access token
+              </label>
+              <input
+                id="access-token"
+                type="password"
+                value={accessToken}
+                onChange={(event) => setAccessToken(event.target.value)}
+                autoComplete="current-password"
+                className="w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white outline-none transition focus:border-indigo-500"
+                placeholder="Required to use the AI service"
+              />
+              <p className="text-xs text-slate-500">Kept in memory and sent only to this app's server.</p>
+            </div>
+
+            <label className={`relative block group w-full max-w-sm ${accessToken ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}>
               <div className="absolute -inset-1.5 bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-500 rounded-[2.5rem] blur-xl opacity-30 group-hover:opacity-70 transition duration-1000 animate-pulse"></div>
               <div className="relative bg-[#111624] border border-white/10 rounded-[2.5rem] p-10 py-16 transition-all hover:bg-[#161c2e] hover:border-white/20">
-                <input type="file" accept=".pdf,video/*" onChange={handleFileUpload} className="hidden" />
+                <input
+                  type="file"
+                  accept=".pdf,video/mp4,video/webm,video/quicktime"
+                  onChange={handleFileUpload}
+                  disabled={!accessToken}
+                  className="hidden"
+                />
                 <div className="flex flex-col items-center gap-8">
                   <div className="flex gap-4">
                     <div className="bg-indigo-500/10 p-6 rounded-3xl text-indigo-400 group-hover:scale-110 transition-transform duration-500">
