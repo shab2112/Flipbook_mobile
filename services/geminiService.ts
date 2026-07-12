@@ -3,7 +3,47 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { BookletMetadata, PortraitSlide } from "../types";
 
 // Initialize the GoogleGenAI client strictly using process.env.API_KEY as per guidelines.
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+const apiKey = process.env.API_KEY;
+const ai = new GoogleGenAI({ apiKey });
+
+function assertApiKey(): void {
+  if (!apiKey) {
+    throw new Error(
+      "Missing Gemini API key. Set GEMINI_API_KEY in .env.local before uploading a file."
+    );
+  }
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+function parseBookletResponse(rawText: string | undefined): BookletMetadata {
+  const text = rawText?.trim();
+  if (!text) {
+    throw new Error("The AI returned an empty response.");
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`The AI returned malformed JSON: ${getErrorMessage(error)}`);
+  }
+
+  const result = parsed as Partial<BookletMetadata>;
+  if (!result || !Array.isArray(result.recreatedSlides) || result.recreatedSlides.length === 0) {
+    throw new Error("The AI response did not contain any slides.");
+  }
+
+  return result as BookletMetadata;
+}
 
 const BRANDING_SLIDE_TITLE = "Lockwood and Carter";
 const BRANDING_SLIDE_CONTENT = [
@@ -30,6 +70,7 @@ function getBrandingSlide(prevSlide: PortraitSlide | undefined, slideNum: number
 }
 
 export async function analyzeAndTransformPDF(pages: string[], textPerPage: string[]): Promise<BookletMetadata> {
+  assertApiKey();
   try {
     const pageCount = pages.length;
     const dataParts = pages.map((base64, i) => {
@@ -95,17 +136,18 @@ export async function analyzeAndTransformPDF(pages: string[], textPerPage: strin
       }
     });
 
-    const result = JSON.parse(response.text || '{}') as BookletMetadata;
+    const result = parseBookletResponse(response.text);
     const last = result.recreatedSlides[result.recreatedSlides.length - 1];
     result.recreatedSlides.push(getBrandingSlide(last, result.recreatedSlides.length + 1));
     return result;
   } catch (error) {
     console.error("Gemini PDF Reconstruction Error:", error);
-    throw new Error("Failed to reconstruct slides.");
+    throw new Error(`Failed to reconstruct slides: ${getErrorMessage(error)}`, { cause: error });
   }
 }
 
 export async function analyzeAndTransformVideo(videoBase64: string, mimeType: string): Promise<BookletMetadata> {
+  assertApiKey();
   try {
     const data = videoBase64.split(',')[1];
     
@@ -173,13 +215,13 @@ export async function analyzeAndTransformVideo(videoBase64: string, mimeType: st
       }
     });
 
-    const result = JSON.parse(response.text || '{}') as BookletMetadata;
+    const result = parseBookletResponse(response.text);
     const last = result.recreatedSlides[result.recreatedSlides.length - 1];
     // Add the mandatory Lockwood & Carter slide as slide N+1
     result.recreatedSlides.push(getBrandingSlide(last, result.recreatedSlides.length + 1));
     return result;
   } catch (error) {
     console.error("Gemini Video Reconstruction Error:", error);
-    throw new Error("Failed to extract information from video.");
+    throw new Error(`Failed to extract information from video: ${getErrorMessage(error)}`, { cause: error });
   }
 }

@@ -67,14 +67,24 @@ export const Flipbook: React.FC<FlipbookProps> = ({ pages, pdfUrl, fileName, met
     setCurrentPage(e.data);
   }, []);
 
-  const toggleFullscreen = () => {
-    const elem = document.documentElement;
-    if (!document.fullscreenElement) {
-      elem.requestFullscreen().catch(err => console.error(err));
-      setIsFullscreen(true);
-    } else {
-      document.exitFullscreen();
-      setIsFullscreen(false);
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (err) {
+      // Some browsers reject when there is no user gesture or the API is blocked.
+      // Surface it rather than leaving `isFullscreen` out of sync with reality.
+      console.error('Fullscreen toggle failed:', err);
+      setIsFullscreen(Boolean(document.fullscreenElement));
     }
   };
 
