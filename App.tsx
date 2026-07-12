@@ -4,6 +4,7 @@ import { Upload, RefreshCcw, AlertCircle, Sparkles, BookOpen, Download, Video, F
 import { PortraitBookletViewer } from './components/PortraitBookletViewer';
 import { loadPDFPages } from './services/pdfLoader';
 import { analyzeAndTransformPDF, analyzeAndTransformVideo } from './services/geminiService';
+import { downloadBlob } from './utils/download';
 import { AppState, BookletMetadata } from './types';
 
 const App: React.FC = () => {
@@ -164,15 +165,7 @@ const App: React.FC = () => {
 </html>
     `;
 
-    const blob = new Blob([htmlContent], { type: 'text/html' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${title.replace(/\s+/g, '_')}_Portrait_Booklet.html`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadBlob(htmlContent, `${title.replace(/\s+/g, '_')}_Portrait_Booklet.html`, 'text/html');
   };
 
   return (
